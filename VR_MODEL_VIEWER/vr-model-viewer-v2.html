@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>XR Model Viewer</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+:root {
+  --bg: #080810;
+  --surface: #10101c;
+  --surface2: #16162a;
+  --border: #1c1c32;
+  --accent: #6c5ce7;
+  --accent-glow: rgba(108,92,231,0.25);
+  --accent2: #e84393;
+  --text: #e2e2f0;
+  --muted: #6060a0;
+  --success: #00d48a;
+  --warn: #f0c040;
+  --danger: #e84393;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+}
+
+html, body {
+  height: 100%; height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'SF Mono', 'Fira Code', 'Courier New', monospace;
+  overflow: hidden;
+  user-select: none;
+}
+
+#canvas-wrap { position: fixed; inset: 0; }
+canvas { display: block; width: 100% !important; height: 100% !important; touch-action: none; }
+
+/* ── Top status ── */
+#topbar {
+  position: fixed;
+  top: var(--safe-top);
+  left: 0; right: 0;
+  padding: 10px 14px;
+  display: flex; align-items: center; gap: 10px;
+  pointer-events: none; z-index: 100;
+}
+#status-pill {
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(8,8,16,0.88);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 6px 12px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  font-size: 11px; letter-spacing: 0.06em;
+  color: var(--muted); flex: 1; min-width: 0;
+}
+#status-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--muted); flex-shrink: 0;
+  transition: background 0.3s, box-shadow 0.3s;
+}
+#status-dot.ok     { background: var(--success); box-shadow: 0 0 8px var(--success); }
+#status-dot.warn   { background: var(--warn);    box-shadow: 0 0 8px var(--warn); }
+#status-dot.active { background: var(--accent);  box-shadow: 0 0 8px var(--accent); }
+#status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mode-chip {
+  flex-shrink: 0; font-size: 9px; letter-spacing: 0.15em; text-transform: uppercase;
+  background: var(--accent-glow); border: 1px solid rgba(108,92,231,0.4);
+  color: var(--accent); padding: 3px 8px; border-radius: 10px;
+}
+
+/* ── FAB ── */
+#fab {
+  position: fixed;
+  bottom: calc(var(--safe-bottom) + 20px); right: 16px;
+  width: 52px; height: 52px; border-radius: 16px;
+  background: var(--accent); border: none; color: #fff;
+  font-size: 22px; cursor: pointer; z-index: 200;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 4px 20px rgba(108,92,231,0.5);
+  transition: transform 0.18s, background 0.18s;
+  touch-action: manipulation;
+}
+#fab:active { transform: scale(0.91); }
+#fab.open { background: var(--surface2); border: 1px solid var(--border); font-size: 18px; }
+
+/* ── Bottom Sheet ── */
+#sheet {
+  position: fixed; bottom: 0; left: 0; right: 0;
+  background: rgba(8,8,16,0.97);
+  border-top: 1px solid var(--border);
+  border-radius: 20px 20px 0 0;
+  z-index: 150;
+  transform: translateY(100%);
+  transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  max-height: 82dvh; display: flex; flex-direction: column;
+  padding-bottom: var(--safe-bottom);
+}
+#sheet.open { transform: translateY(0); }
+
+#handle-wrap { padding: 10px 0 4px; display: flex; justify-content: center; flex-shrink: 0; }
+#handle { width: 36px; height: 4px; background: var(--border); border-radius: 2px; }
+
+#sheet-head {
+  padding: 2px 20px 12px; display: flex;
+  align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+#sheet-head-title { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+#sheet-head-title .a { color: var(--accent); margin-right: 5px; }
+
+#caps { display: flex; gap: 5px; flex-wrap: wrap; }
+.cap { font-size: 9px; letter-spacing: 0.08em; padding: 3px 8px; border-radius: 8px;
+  border: 1px solid var(--border); color: var(--muted); }
+.cap.yes { border-color: var(--success); color: var(--success); background: rgba(0,212,138,0.07); }
+.cap.no  { border-color: #222; color: #333; }
+
+#sheet-body {
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: 14px 18px; display: flex; flex-direction: column; gap: 14px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lbl { font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); margin-bottom: 7px; }
+
+/* Buttons */
+.row { display: flex; gap: 7px; }
+.btn {
+  flex: 1; padding: 12px 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface2);
+  color: var(--text); font-family: inherit; font-size: 11px;
+  letter-spacing: 0.05em; cursor: pointer; text-align: center;
+  white-space: nowrap; touch-action: manipulation;
+  -webkit-appearance: none; min-height: 46px;
+  transition: opacity 0.15s, transform 0.12s;
+}
+.btn:active { transform: scale(0.94); opacity: 0.8; }
+.btn.p  { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.s  { background: rgba(0,212,138,0.12); border-color: var(--success); color: var(--success); }
+.btn.w  { background: rgba(240,192,64,0.1); border-color: var(--warn); color: var(--warn); }
+.btn.d  { background: rgba(232,67,147,0.1); border-color: var(--danger); color: var(--danger); }
+.btn.sm { flex: 0; padding: 12px 14px; }
+.btn:disabled { opacity: 0.28; pointer-events: none; }
+
+/* File zone */
+#fzone {
+  border: 1px dashed var(--border); border-radius: 12px;
+  padding: 18px; text-align: center; font-size: 12px;
+  color: var(--muted); cursor: pointer; position: relative;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  transition: border-color 0.2s, color 0.2s, background 0.2s;
+  min-height: 62px;
+}
+#fzone:active, #fzone.drag {
+  border-color: var(--accent); color: var(--accent); background: var(--accent-glow);
+}
+#fzone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+#fzone .ico { font-size: 20px; }
+#fname { font-size: 10px; color: var(--success); text-align: center;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
+
+/* Sliders */
+.srow { display: flex; align-items: center; gap: 10px; }
+input[type=range] {
+  flex: 1; accent-color: var(--accent); cursor: pointer;
+  height: 22px; -webkit-appearance: none; appearance: none; background: transparent;
+}
+input[type=range]::-webkit-slider-runnable-track {
+  height: 3px; background: var(--border); border-radius: 2px;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 22px; height: 22px;
+  border-radius: 50%; background: var(--accent); margin-top: -9px;
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+.vbadge {
+  font-size: 10px; color: var(--accent);
+  background: var(--accent-glow); border: 1px solid rgba(108,92,231,0.3);
+  padding: 2px 7px; border-radius: 6px; min-width: 46px; text-align: center; flex-shrink: 0;
+}
+
+.div { height: 1px; background: var(--border); margin: 0 -18px; }
+
+/* Note */
+#xr-note { font-size: 10px; color: var(--muted); margin-top: 8px; line-height: 1.6; }
+
+/* AR hint overlay */
+#ar-hint {
+  position: fixed; bottom: calc(var(--safe-bottom) + 90px);
+  left: 50%; transform: translateX(-50%);
+  background: rgba(8,8,16,0.9); border: 1px solid var(--success);
+  border-radius: 20px; padding: 8px 18px;
+  font-size: 11px; color: var(--success); letter-spacing: 0.06em;
+  pointer-events: none; opacity: 0; transition: opacity 0.3s;
+  z-index: 90; white-space: nowrap;
+}
+#ar-hint.show { opacity: 1; }
+
+/* Ground flash */
+#gflash {
+  position: fixed; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse 70% 12% at 50% 92%, rgba(0,212,138,0.22) 0%, transparent 70%);
+  opacity: 0; transition: opacity 0.12s; z-index: 80;
+}
+#gflash.show { opacity: 1; }
+
+/* Toast */
+#toast {
+  position: fixed; top: calc(var(--safe-top) + 68px); left: 50%;
+  transform: translateX(-50%);
+  background: rgba(8,8,16,0.93); border: 1px solid var(--border);
+  color: var(--muted); font-size: 11px; padding: 8px 18px;
+  border-radius: 20px; pointer-events: none; opacity: 0;
+  transition: opacity 0.3s; z-index: 300;
+  max-width: calc(100vw - 32px); text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  backdrop-filter: blur(12px); letter-spacing: 0.04em;
+}
+#toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<div id="canvas-wrap"><canvas id="c"></canvas></div>
+<div id="ar-hint">⊕ Point at floor — tap to place model</div>
+<div id="gflash"></div>
+<div id="toast"></div>
+
+<div id="topbar">
+  <div id="status-pill">
+    <div id="status-dot"></div>
+    <span id="status-text">Starting…</span>
+  </div>
+  <div id="mode-chip">PREVIEW</div>
+</div>
+
+<button id="fab" aria-label="Toggle controls">⚙</button>
+
+<div id="sheet">
+  <div id="handle-wrap"><div id="handle"></div></div>
+  <div id="sheet-head">
+    <span id="sheet-head-title"><span class="a">◈</span>XR Model Viewer</span>
+    <div id="caps"></div>
+  </div>
+  <div id="sheet-body">
+
+    <div>
+      <div class="lbl">Load Model</div>
+      <div id="fzone">
+        <input type="file" id="file-input" accept=".glb,.gltf,.obj">
+        <span class="ico">📦</span>
+        <span id="flabel">Tap to load  GLB / GLTF / OBJ</span>
+      </div>
+      <div id="fname"></div>
+    </div>
+
+    <div class="div"></div>
+
+    <div>
+      <div class="lbl">Ground Plane</div>
+      <div class="row">
+        <button class="btn w" id="btn-cal">⊕ Calibrate Floor</button>
+        <button class="btn s" id="btn-fix" disabled>⚓ Fix</button>
+        <button class="btn d sm" id="btn-reset">↺</button>
+      </div>
+    </div>
+
+    <div class="div"></div>
+
+    <div>
+      <div class="lbl">Scale</div>
+      <div class="srow">
+        <input type="range" id="s-scale" min="-3" max="3" step="0.02" value="0">
+        <div class="vbadge" id="v-scale">1.00×</div>
+      </div>
+    </div>
+    <div>
+      <div class="lbl">Height Offset</div>
+      <div class="srow">
+        <input type="range" id="s-height" min="-200" max="200" step="1" value="0">
+        <div class="vbadge" id="v-height">0cm</div>
+      </div>
+    </div>
+    <div>
+      <div class="lbl">Rotate Y</div>
+      <div class="srow">
+        <input type="range" id="s-rotate" min="0" max="360" step="1" value="0">
+        <div class="vbadge" id="v-rotate">0°</div>
+      </div>
+    </div>
+
+    <div class="div"></div>
+
+    <div>
+      <div class="lbl">Enter XR</div>
+      <div class="row">
+        <button class="btn p" id="btn-vr">⬡ VR</button>
+        <button class="btn s" id="btn-ar">◎ AR</button>
+      </div>
+      <div id="xr-note"></div>
+    </div>
+
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader }             from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader }            from 'three/addons/loaders/DRACOLoader.js';
+import { OBJLoader }              from 'three/addons/loaders/OBJLoader.js';
+import { OrbitControls }          from 'three/addons/controls/OrbitControls.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+
+// ── DOM ────────────────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const canvas    = $('c');
+const sDot      = $('status-dot');
+const sTxt      = $('status-text');
+const modeChip  = $('mode-chip');
+const fab       = $('fab');
+const sheet     = $('sheet');
+const capsDiv   = $('caps');
+const fzone     = $('fzone');
+const fileInput = $('file-input');
+const flabel    = $('flabel');
+const fname     = $('fname');
+const btnCal    = $('btn-cal');
+const btnFix    = $('btn-fix');
+const btnReset  = $('btn-reset');
+const sScale    = $('s-scale');  const vScale  = $('v-scale');
+const sHeight   = $('s-height'); const vHeight = $('v-height');
+const sRotate   = $('s-rotate'); const vRotate = $('v-rotate');
+const btnVR     = $('btn-vr');
+const btnAR     = $('btn-ar');
+const xrNote    = $('xr-note');
+const arHint    = $('ar-hint');
+const gflash    = $('gflash');
+const toastEl   = $('toast');
+
+// ── State ──────────────────────────────────────────────────────────────────────
+const S = {
+  model: null, groundY: null, fixed: false,
+  calibMode: false, xrMode: null,
+  hitTestSrc: null, hitTestReq: false,
+};
+
+// ── Utils ──────────────────────────────────────────────────────────────────────
+let toastT;
+function toast(msg, dur = 3500) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => toastEl.classList.remove('show'), dur);
+}
+function setStatus(msg, cls = '') { sTxt.textContent = msg; sDot.className = cls; }
+function flashGround() {
+  gflash.classList.add('show');
+  setTimeout(() => gflash.classList.remove('show'), 550);
+}
+
+// ── Sheet ──────────────────────────────────────────────────────────────────────
+let sheetOpen = false;
+function toggleSheet(v) {
+  sheetOpen = v ?? !sheetOpen;
+  sheet.classList.toggle('open', sheetOpen);
+  fab.classList.toggle('open', sheetOpen);
+  fab.textContent = sheetOpen ? '✕' : '⚙';
+}
+fab.addEventListener('click', () => toggleSheet());
+
+// Swipe to close
+let swipeY = 0;
+sheet.addEventListener('touchstart', e => { swipeY = e.touches[0].clientY; }, { passive: true });
+sheet.addEventListener('touchend', e => {
+  if (e.changedTouches[0].clientY - swipeY > 55) toggleSheet(false);
+}, { passive: true });
+
+// ── Three.js ───────────────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.xr.enabled = true;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x080810);
+scene.fog = new THREE.FogExp2(0x080810, 0.007);
+
+const camera = new THREE.PerspectiveCamera(70, 1, 0.01, 200);
+camera.position.set(0, 1.6, 3);
+
+function resize() {
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+}
+resize();
+window.addEventListener('resize', resize);
+
+// Lights
+scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+sun.position.set(4, 8, 4); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left:-10, right:10, top:10, bottom:-10, near:0.1, far:50 });
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0x8888ff, 0.35);
+fill.position.set(-4, 2, -4); scene.add(fill);
+
+// Grid + shadow floor
+const grid = new THREE.GridHelper(40, 80, 0x1c1c32, 0x10101c);
+grid.material.opacity = 0.6; grid.material.transparent = true;
+scene.add(grid);
+
+const shadowFloor = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.ShadowMaterial({ opacity: 0.22 })
+);
+shadowFloor.rotation.x = -Math.PI / 2;
+shadowFloor.receiveShadow = true;
+scene.add(shadowFloor);
+
+// Invisible calibration plane
+const calibPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(80, 80),
+  new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
+);
+calibPlane.rotation.x = -Math.PI / 2;
+scene.add(calibPlane);
+
+// Model group
+const modelGroup = new THREE.Group();
+scene.add(modelGroup);
+
+// AR reticle
+const reticle = new THREE.Mesh(
+  new THREE.RingGeometry(0.10, 0.14, 36).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0x00d48a })
+);
+reticle.matrixAutoUpdate = false; reticle.visible = false;
+scene.add(reticle);
+
+// Orbit controls
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.07;
+controls.target.set(0, 0.8, 0); controls.update();
+
+// Loaders
+const draco = new DRACOLoader();
+draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+const gltf = new GLTFLoader(); gltf.setDRACOLoader(draco);
+const obj  = new OBJLoader();
+
+// ── Load model ─────────────────────────────────────────────────────────────────
+function loadModel(file) {
+  const url = URL.createObjectURL(file);
+  const ext = file.name.split('.').pop().toLowerCase();
+  setStatus('Loading…', 'active');
+  toast('Loading ' + file.name + '…');
+  fname.textContent = '';
+
+  while (modelGroup.children.length) modelGroup.remove(modelGroup.children[0]);
+  S.model = null; S.fixed = false; S.groundY = null;
+  btnFix.disabled = true; btnFix.textContent = '⚓ Fix';
+
+  const onLoad = (o) => {
+    const m = o.scene ?? o;
+    const box = new THREE.Box3().setFromObject(m);
+    const sz  = box.getSize(new THREE.Vector3());
+    const sc  = 1.5 / Math.max(sz.x, sz.y, sz.z);
+    m.scale.setScalar(sc);
+    const b2  = new THREE.Box3().setFromObject(m);
+    const c   = b2.getCenter(new THREE.Vector3());
+    m.position.sub(c); m.position.y += -b2.min.y;
+    m.traverse(ch => {
+      if (ch.isMesh) {
+        ch.castShadow = ch.receiveShadow = true;
+        if (ch.material.metalness == null) ch.material.metalness = 0.1;
+        if (ch.material.roughness == null) ch.material.roughness = 0.8;
+      }
+    });
+    modelGroup.add(m); S.model = m;
+    sScale.value = sHeight.value = sRotate.value = 0;
+    updateTransform();
+    setStatus('Loaded: ' + file.name, 'ok');
+    fname.textContent = '✓ ' + file.name;
+    flabel.textContent = 'Tap to change';
+    toast('Model loaded. Calibrate the floor then fix it.');
+    URL.revokeObjectURL(url);
+    controls.target.set(0, 0, 0); controls.update();
+  };
+
+  const onErr = e => {
+    setStatus('Load error', 'warn');
+    toast('Error: ' + (e.message ?? e));
+    URL.revokeObjectURL(url);
+  };
+
+  if (ext === 'glb' || ext === 'gltf') gltf.load(url, onLoad, null, onErr);
+  else if (ext === 'obj') obj.load(url, o => onLoad({ scene: o }), null, onErr);
+  else { toast('Use GLB, GLTF, or OBJ.'); URL.revokeObjectURL(url); }
+}
+
+fileInput.addEventListener('change', e => { if (e.target.files[0]) loadModel(e.target.files[0]); });
+fzone.addEventListener('dragover',  e => { e.preventDefault(); fzone.classList.add('drag'); });
+fzone.addEventListener('dragleave', () => fzone.classList.remove('drag'));
+fzone.addEventListener('drop', e => {
+  e.preventDefault(); fzone.classList.remove('drag');
+  if (e.dataTransfer.files[0]) loadModel(e.dataTransfer.files[0]);
+});
+
+// ── Transform ──────────────────────────────────────────────────────────────────
+function updateTransform() {
+  if (!S.model) return;
+  const sc = Math.pow(10, parseFloat(sScale.value) * 0.5);
+  modelGroup.scale.setScalar(sc);
+  vScale.textContent = sc.toFixed(2) + '×';
+
+  const h = parseFloat(sHeight.value) / 100;
+  modelGroup.position.y = (S.groundY ?? 0) + h;
+  vHeight.textContent = sHeight.value + 'cm';
+
+  const deg = parseInt(sRotate.value);
+  modelGroup.rotation.y = THREE.MathUtils.degToRad(deg);
+  vRotate.textContent = deg + '°';
+}
+sScale.addEventListener('input',  updateTransform);
+sHeight.addEventListener('input', updateTransform);
+sRotate.addEventListener('input', updateTransform);
+
+// ── Ground calibration ─────────────────────────────────────────────────────────
+const raycaster = new THREE.Raycaster();
+
+function finishCalibration(y) {
+  S.groundY = y; S.calibMode = false;
+  btnCal.textContent = '⊕ Calibrate Floor'; btnCal.className = 'btn w';
+  btnFix.disabled = !S.model;
+  grid.position.y = y; shadowFloor.position.y = y; calibPlane.position.y = y;
+  updateTransform(); flashGround();
+  setStatus('Floor at ' + (y * 100).toFixed(0) + 'cm', 'ok');
+  toast('Floor set. Tap "Fix" to anchor the model.');
+}
+
+btnCal.addEventListener('click', () => {
+  if (!S.xrMode) {
+    S.calibMode = !S.calibMode;
+    if (S.calibMode) {
+      btnCal.textContent = '✕ Cancel'; btnCal.className = 'btn d';
+      setStatus('Tap the floor to calibrate', 'warn');
+      toast('Tap the grid to set the floor level.');
+      toggleSheet(false);
+    } else {
+      btnCal.textContent = '⊕ Calibrate Floor'; btnCal.className = 'btn w';
+      setStatus('Cancelled', '');
+    }
+  } else if (S.xrMode === 'vr') {
+    S.calibMode = true;
+    setStatus('Aim controller at floor → pull trigger', 'warn');
+    toast('Point controller at the floor and pull trigger.');
+    toggleSheet(false);
+  }
+});
+
+// Tap canvas to calibrate (desktop / mobile preview)
+canvas.addEventListener('pointerdown', e => {
+  if (!S.calibMode || S.xrMode) return;
+  const r = canvas.getBoundingClientRect();
+  const ndc = new THREE.Vector2(
+    ((e.clientX - r.left) / r.width) * 2 - 1,
+    -((e.clientY - r.top) / r.height) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObject(calibPlane);
+  if (hits.length) finishCalibration(hits[0].point.y);
+});
+
+btnFix.addEventListener('click', () => {
+  if (!S.model || S.groundY === null) return;
+  S.fixed = true; btnFix.textContent = '✓ Fixed'; btnFix.disabled = true;
+  setStatus('Model anchored', 'ok');
+  toast('Model fixed! Walk around it in AR/VR.');
+  toggleSheet(false);
+});
+
+btnReset.addEventListener('click', () => {
+  S.groundY = null; S.fixed = false; S.calibMode = false;
+  btnFix.disabled = true; btnFix.textContent = '⚓ Fix';
+  btnCal.textContent = '⊕ Calibrate Floor'; btnCal.className = 'btn w';
+  grid.position.y = 0; shadowFloor.position.y = 0; calibPlane.position.y = 0;
+  updateTransform(); setStatus('Reset', 'ok'); toast('Ground reset.');
+});
+
+// ── VR Controllers ─────────────────────────────────────────────────────────────
+const ctrlFac = new XRControllerModelFactory();
+function makeCtrl(i) {
+  const ctrl = renderer.xr.getController(i);
+  ctrl.addEventListener('selectstart', () => {
+    if (S.xrMode === 'ar' && reticle.visible && !S.fixed) {
+      S.groundY = reticle.position.y;
+      modelGroup.position.copy(reticle.position);
+      S.fixed = true; reticle.visible = false;
+      arHint.classList.remove('show');
+      btnFix.disabled = true; btnFix.textContent = '✓ Fixed';
+      setStatus('Placed in AR', 'ok'); flashGround();
+      toast('Model placed! Move around to view it.');
+    } else if (S.xrMode === 'vr' && S.calibMode) {
+      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(ctrl.quaternion);
+      const ray = new THREE.Raycaster(ctrl.position, dir);
+      const hits = ray.intersectObject(calibPlane);
+      if (hits.length) finishCalibration(hits[0].point.y);
+    }
+  });
+  scene.add(ctrl);
+  const grip = renderer.xr.getControllerGrip(i);
+  grip.add(ctrlFac.createControllerModel(grip)); scene.add(grip);
+  const rayLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0), new THREE.Vector3(0,0,-1)]),
+    new THREE.LineBasicMaterial({ color: 0x6c5ce7 })
+  );
+  rayLine.scale.z = 5; ctrl.add(rayLine);
+}
+makeCtrl(0); makeCtrl(1);
+
+// ── XR detection ───────────────────────────────────────────────────────────────
+async function detectXR() {
+  const ua = navigator.userAgent;
+  const isAndroid = /android/i.test(ua);
+  const isChrome  = /chrome/i.test(ua) && !/edge/i.test(ua);
+  const hasXR = !!navigator.xr;
+  let vrOk = false, arOk = false;
+  if (hasXR) {
+    vrOk = await navigator.xr.isSessionSupported('immersive-vr').catch(() => false);
+    arOk = await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
+  }
+
+  // Capability chips
+  capsDiv.innerHTML = [
+    { l: 'WebXR', ok: hasXR },
+    { l: 'ARCore', ok: arOk },
+    { l: 'VR', ok: vrOk },
+  ].map(c => `<span class="cap ${c.ok ? 'yes' : 'no'}">${c.ok ? '✓' : '✗'} ${c.l}</span>`).join('');
+
+  btnVR.disabled = !vrOk;
+  btnAR.disabled = !arOk;
+
+  let note = '';
+  if (!hasXR) {
+    note = isAndroid
+      ? '⚠ Open this page in Chrome on Android for AR.'
+      : '⚠ WebXR unavailable. Use Chrome on Android or a VR headset.';
+  } else if (!arOk && isAndroid) {
+    note = isChrome
+      ? '⚠ Install "Google Play Services for AR" from the Play Store, then reload.'
+      : '⚠ Switch to Chrome browser for ARCore support.';
+  } else if (arOk) {
+    note = '✓ AR ready — tap Enter AR, point at floor, tap to place model.';
+  } else if (vrOk) {
+    note = '✓ VR ready.';
+  } else {
+    note = 'No XR hardware found. Showing 3D preview mode.';
+  }
+  xrNote.textContent = note;
+  setStatus(arOk || vrOk ? 'XR ready' : hasXR ? 'Preview mode' : 'No WebXR', arOk || vrOk ? 'ok' : 'warn');
+}
+detectXR();
+
+// ── XR session ─────────────────────────────────────────────────────────────────
+async function enterXR(mode) {
+  if (!navigator.xr) { toast('WebXR not available in this browser.'); return; }
+  const init = mode === 'ar'
+    ? {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay', 'anchors', 'light-estimation', 'local-floor'],
+        domOverlay: { root: document.body }
+      }
+    : { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] };
+  try {
+    const sess = await navigator.xr.requestSession('immersive-' + mode, init);
+    await renderer.xr.setSession(sess);
+    S.xrMode = mode; modeChip.textContent = mode.toUpperCase();
+    controls.enabled = false; toggleSheet(false);
+    if (mode === 'ar') {
+      scene.background = null; grid.visible = false;
+      arHint.classList.add('show');
+      setStatus('AR — point at floor, tap to place', 'active');
+    } else {
+      setStatus('VR — calibrate floor with controller', 'active');
+    }
+    sess.addEventListener('end', () => {
+      S.xrMode = null; S.hitTestSrc = null; S.hitTestReq = false;
+      reticle.visible = false; arHint.classList.remove('show');
+      scene.background = new THREE.Color(0x080810); grid.visible = true;
+      controls.enabled = true; modeChip.textContent = 'PREVIEW';
+      setStatus('XR session ended', 'ok');
+    });
+  } catch (e) {
+    const m = e.message ?? String(e);
+    if (/arcore|not supported/i.test(m))
+      toast('ARCore unavailable. Install "Google Play Services for AR" from Play Store.');
+    else if (/camera|permission|NotAllowedError/i.test(m))
+      toast('Camera permission denied. Allow camera access and try again.');
+    else if (/camera-access/i.test(m))
+      toast('Camera access required for AR. Please grant permission.');
+    else
+      toast('XR error: ' + m);
+    setStatus('XR failed', 'warn');
+  }
+}
+
+btnVR.addEventListener('click', () => enterXR('vr'));
+btnAR.addEventListener('click', () => enterXR('ar'));
+
+// ── Render loop ────────────────────────────────────────────────────────────────
+const clock = new THREE.Clock();
+renderer.setAnimationLoop((_, frame) => {
+  const dt = clock.getDelta();
+
+  if (S.xrMode === 'ar' && frame) {
+    const sess = renderer.xr.getSession();
+    const ref  = renderer.xr.getReferenceSpace();
+    if (!S.hitTestReq) {
+      S.hitTestReq = true;
+      sess.requestReferenceSpace('viewer')
+        .then(vs => sess.requestHitTestSource({ space: vs }))
+        .then(src => { S.hitTestSrc = src; })
+        .catch(err => console.warn('Hit test setup failed:', err));
+    }
+    if (S.hitTestSrc && !S.fixed) {
+      const results = frame.getHitTestResults(S.hitTestSrc);
+      if (results.length) {
+        const pose = results[0].getPose(ref);
+        reticle.visible = true;
+        reticle.matrix.fromArray(pose.transform.matrix);
+        reticle.position.setFromMatrixPosition(reticle.matrix);
+      } else { reticle.visible = false; }
+    }
+  }
+
+  // Idle auto-rotate in preview
+  if (S.model && !S.fixed && !S.calibMode) {
+    modelGroup.rotation.y += dt * 0.18;
+    const deg = ((THREE.MathUtils.radToDeg(modelGroup.rotation.y) % 360) + 360) % 360;
+    sRotate.value = deg; vRotate.textContent = Math.round(deg) + '°';
+  }
+
+  if (!S.xrMode) controls.update();
+  renderer.render(scene, camera);
+});
+
+// ── Boot ───────────────────────────────────────────────────────────────────────
+setStatus('Ready — load a model to begin', 'ok');
+toggleSheet(true);
+toast('Load a GLB / GLTF / OBJ to get started.');
+</script>
+</body>
+</html>

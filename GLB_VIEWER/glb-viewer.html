@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GLB Viewer</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow:wght@300;400;600&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0a0c0f;
+    --panel: #111318;
+    --border: #1e2530;
+    --accent: #00e5ff;
+    --accent2: #ff6b35;
+    --text: #c8d4e0;
+    --dim: #4a5568;
+    --mono: 'Share Tech Mono', monospace;
+    --sans: 'Barlow', sans-serif;
+  }
+
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    overflow: hidden;
+  }
+
+  #canvas-container {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+  }
+
+  canvas { display: block; width: 100% !important; height: 100% !important; }
+
+  /* ── TOP BAR ── */
+  #topbar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 52px;
+    background: rgba(10,12,15,0.92);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    gap: 16px;
+    z-index: 10;
+    backdrop-filter: blur(8px);
+  }
+
+  .logo {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--accent);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    flex-shrink: 0;
+  }
+  .logo span { color: var(--dim); }
+
+  #filename {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--dim);
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #filename.loaded { color: var(--text); }
+
+  .btn {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 14px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+    transition: all 0.15s;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .btn.primary:hover {
+    background: var(--accent);
+    color: var(--bg);
+  }
+  .btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+
+  /* ── SIDE PANEL ── */
+  #panel {
+    position: fixed;
+    top: 52px; right: 0; bottom: 0;
+    width: 220px;
+    background: rgba(10,12,15,0.88);
+    border-left: 1px solid var(--border);
+    padding: 16px 14px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    backdrop-filter: blur(8px);
+    overflow-y: auto;
+  }
+
+  .section-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.15em;
+    color: var(--dim);
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+
+  /* Sliders */
+  .control-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .control-row label {
+    font-size: 11px;
+    color: var(--dim);
+    font-family: var(--mono);
+    min-width: 60px;
+  }
+  .control-row .val {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    min-width: 34px;
+    text-align: right;
+  }
+
+  input[type=range] {
+    -webkit-appearance: none;
+    width: 100%;
+    height: 3px;
+    background: var(--border);
+    outline: none;
+    border-radius: 2px;
+    margin: 4px 0 10px;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    border: 2px solid var(--bg);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    border: 2px solid var(--bg);
+  }
+
+  /* Color pickers */
+  .color-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .color-row label {
+    font-size: 11px;
+    color: var(--dim);
+    font-family: var(--mono);
+    flex: 1;
+  }
+  input[type=color] {
+    -webkit-appearance: none;
+    width: 28px; height: 20px;
+    border: 1px solid var(--border);
+    background: none;
+    cursor: pointer;
+    padding: 1px;
+    border-radius: 2px;
+  }
+  input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type=color]::-webkit-color-swatch { border: none; border-radius: 1px; }
+
+  /* Toggles */
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .toggle-row label {
+    font-size: 11px;
+    color: var(--dim);
+    font-family: var(--mono);
+    cursor: pointer;
+  }
+  .toggle {
+    position: relative;
+    width: 32px; height: 16px;
+  }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .toggle-slider {
+    position: absolute;
+    inset: 0;
+    background: var(--border);
+    border-radius: 16px;
+    cursor: pointer;
+    transition: 0.2s;
+  }
+  .toggle-slider::before {
+    content: '';
+    position: absolute;
+    width: 10px; height: 10px;
+    left: 3px; top: 3px;
+    background: var(--dim);
+    border-radius: 50%;
+    transition: 0.2s;
+  }
+  .toggle input:checked + .toggle-slider { background: rgba(0,229,255,0.2); border: 1px solid var(--accent); }
+  .toggle input:checked + .toggle-slider::before { transform: translateX(16px); background: var(--accent); }
+
+  /* Stats */
+  #stats-box {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--dim);
+    line-height: 1.9;
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+  }
+  #stats-box span { color: var(--text); }
+
+  /* ── DROP OVERLAY ── */
+  #drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    background: rgba(10,12,15,0.96);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    transition: opacity 0.3s;
+  }
+  #drop-overlay.hidden { opacity: 0; pointer-events: none; }
+
+  .drop-box {
+    border: 1px dashed var(--border);
+    padding: 60px 80px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    transition: border-color 0.2s;
+  }
+  .drop-box.dragging { border-color: var(--accent); }
+  .drop-icon { color: var(--accent); opacity: 0.6; }
+  .drop-title {
+    font-family: var(--mono);
+    font-size: 15px;
+    letter-spacing: 0.1em;
+    color: var(--text);
+  }
+  .drop-sub {
+    font-size: 12px;
+    color: var(--dim);
+    font-family: var(--mono);
+  }
+
+  /* ── LOADING ── */
+  #loader {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(10,12,15,0.9);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  #loader.active { opacity: 1; }
+  .spinner {
+    width: 36px; height: 36px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loader-text {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--dim);
+    letter-spacing: 0.15em;
+  }
+
+  /* ── HINTS ── */
+  #hints {
+    position: fixed;
+    bottom: 18px;
+    left: 20px;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--dim);
+    line-height: 2;
+    z-index: 10;
+    pointer-events: none;
+  }
+  #hints .k { color: var(--border); background: var(--panel); padding: 1px 5px; border: 1px solid var(--border); border-radius: 2px; margin-right: 5px; }
+
+  /* scrollbar */
+  #panel::-webkit-scrollbar { width: 4px; }
+  #panel::-webkit-scrollbar-track { background: transparent; }
+  #panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<!-- Hidden file input -->
+<input type="file" id="file-input" accept=".glb,.gltf" style="display:none">
+
+<!-- Top bar -->
+<div id="topbar">
+  <div class="logo">GLB<span>//</span>VIEW</div>
+  <div id="filename">no file loaded — open or drop a .glb file</div>
+  <button class="btn" id="btn-reset" title="Reset camera">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+    RESET
+  </button>
+  <button class="btn primary" id="btn-open">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+    OPEN FILE
+  </button>
+</div>
+
+<!-- Side panel -->
+<div id="panel">
+  <div>
+    <div class="section-label">Lighting</div>
+    <div class="control-row">
+      <label>Ambient</label>
+      <span class="val" id="val-ambient">0.4</span>
+    </div>
+    <input type="range" id="sl-ambient" min="0" max="3" step="0.05" value="0.4">
+
+    <div class="control-row">
+      <label>Sun</label>
+      <span class="val" id="val-sun">1.2</span>
+    </div>
+    <input type="range" id="sl-sun" min="0" max="5" step="0.1" value="1.2">
+
+    <div class="control-row">
+      <label>Fill</label>
+      <span class="val" id="val-fill">0.5</span>
+    </div>
+    <input type="range" id="sl-fill" min="0" max="3" step="0.05" value="0.5">
+  </div>
+
+  <div>
+    <div class="section-label">Colors</div>
+    <div class="color-row">
+      <label>Background</label>
+      <input type="color" id="col-bg" value="#0a0c0f">
+    </div>
+    <div class="color-row">
+      <label>Sun Light</label>
+      <input type="color" id="col-sun" value="#fff4e0">
+    </div>
+    <div class="color-row">
+      <label>Fill Light</label>
+      <input type="color" id="col-fill" value="#203060">
+    </div>
+    <div class="color-row">
+      <label>Grid</label>
+      <input type="color" id="col-grid" value="#1e2530">
+    </div>
+  </div>
+
+  <div>
+    <div class="section-label">Display</div>
+    <div class="toggle-row">
+      <label for="tog-wire">Wireframe</label>
+      <label class="toggle"><input type="checkbox" id="tog-wire"><span class="toggle-slider"></span></label>
+    </div>
+    <div class="toggle-row">
+      <label for="tog-grid">Grid</label>
+      <label class="toggle"><input type="checkbox" id="tog-grid" checked><span class="toggle-slider"></span></label>
+    </div>
+    <div class="toggle-row">
+      <label for="tog-shadows">Shadows</label>
+      <label class="toggle"><input type="checkbox" id="tog-shadows" checked><span class="toggle-slider"></span></label>
+    </div>
+    <div class="toggle-row">
+      <label for="tog-autorot">Auto-Rotate</label>
+      <label class="toggle"><input type="checkbox" id="tog-autorot"><span class="toggle-slider"></span></label>
+    </div>
+
+    <div class="control-row" style="margin-top:4px">
+      <label>FOV</label>
+      <span class="val" id="val-fov">45</span>
+    </div>
+    <input type="range" id="sl-fov" min="20" max="100" step="1" value="45">
+
+    <div class="control-row">
+      <label>Exposure</label>
+      <span class="val" id="val-exposure">1.0</span>
+    </div>
+    <input type="range" id="sl-exposure" min="0.1" max="3" step="0.05" value="1.0">
+  </div>
+
+  <div id="stats-box">
+    <div class="section-label">Info</div>
+    VERTICES &nbsp;<span id="st-verts">—</span><br>
+    TRIANGLES &nbsp;<span id="st-tris">—</span><br>
+    MESHES &nbsp;<span id="st-meshes">—</span><br>
+    MATERIALS &nbsp;<span id="st-mats">—</span><br>
+  </div>
+</div>
+
+<!-- Drop overlay -->
+<div id="drop-overlay">
+  <div class="drop-box" id="drop-box">
+    <svg class="drop-icon" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+    </svg>
+    <div class="drop-title">DROP .GLB FILE HERE</div>
+    <div class="drop-sub">or click OPEN FILE above</div>
+  </div>
+</div>
+
+<!-- Loader -->
+<div id="loader"><div class="spinner"></div><div class="loader-text">LOADING MODEL...</div></div>
+
+<!-- Canvas -->
+<div id="canvas-container"></div>
+
+<!-- Hints -->
+<div id="hints">
+  <span class="k">LMB</span>Orbit &nbsp;&nbsp;
+  <span class="k">RMB</span>Pan &nbsp;&nbsp;
+  <span class="k">Scroll</span>Zoom &nbsp;&nbsp;
+  <span class="k">F</span>Fit &nbsp;&nbsp;
+  <span class="k">R</span>Reset
+</div>
+
+<!-- Three.js + GLTFLoader + OrbitControls from CDN -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ── Inline GLTFLoader (r128 compatible) ──────────────────────────────────────
+// We load it dynamically from CDN addons
+(function(){
+  // Dynamically inject the addons script
+  const s1 = document.createElement('script');
+  s1.src = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js';
+  document.head.appendChild(s1);
+
+  const s2 = document.createElement('script');
+  s2.src = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js';
+  document.head.appendChild(s2);
+
+  let loaded = 0;
+  s1.onload = s2.onload = () => { if (++loaded === 2) initViewer(); };
+})();
+
+function initViewer() {
+
+  // ── Scene setup ──────────────────────────────────────────────────────────
+  const container = document.getElementById('canvas-container');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.setClearColor(0x0a0c0f, 1);
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+
+  const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.001, 10000);
+  camera.position.set(2, 1.5, 3);
+
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.screenSpacePanning = true;
+  controls.minDistance = 0.01;
+  controls.maxDistance = 5000;
+
+  // ── Lights ───────────────────────────────────────────────────────────────
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+  scene.add(ambientLight);
+
+  const sunLight = new THREE.DirectionalLight(0xfff4e0, 1.2);
+  sunLight.position.set(5, 8, 5);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.camera.near = 0.1;
+  sunLight.shadow.camera.far = 500;
+  sunLight.shadow.bias = -0.0005;
+  scene.add(sunLight);
+
+  const fillLight = new THREE.DirectionalLight(0x203060, 0.5);
+  fillLight.position.set(-5, 2, -5);
+  scene.add(fillLight);
+
+  // ── Grid ─────────────────────────────────────────────────────────────────
+  const gridHelper = new THREE.GridHelper(20, 40, 0x1e2530, 0x1e2530);
+  scene.add(gridHelper);
+
+  // Shadow plane (invisible)
+  const shadowPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(200, 200),
+    new THREE.ShadowMaterial({ opacity: 0.25 })
+  );
+  shadowPlane.rotation.x = -Math.PI / 2;
+  shadowPlane.receiveShadow = true;
+  scene.add(shadowPlane);
+
+  // ── State ─────────────────────────────────────────────────────────────────
+  let currentModel = null;
+  let wireframeMode = false;
+  let autoRotate = false;
+
+  // ── Load model ────────────────────────────────────────────────────────────
+  function loadGLB(arrayBuffer, name) {
+    const loader = new THREE.GLTFLoader();
+    document.getElementById('loader').classList.add('active');
+
+    loader.parse(arrayBuffer, '', (gltf) => {
+      if (currentModel) {
+        scene.remove(currentModel);
+        currentModel.traverse(c => {
+          if (c.geometry) c.geometry.dispose();
+          if (c.material) {
+            if (Array.isArray(c.material)) c.material.forEach(m => m.dispose());
+            else c.material.dispose();
+          }
+        });
+      }
+
+      currentModel = gltf.scene;
+
+      // Center & fit
+      const box = new THREE.Box3().setFromObject(currentModel);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z);
+      const scale = 2.0 / maxDim;
+
+      currentModel.position.sub(center.multiplyScalar(scale));
+      currentModel.scale.setScalar(scale);
+
+      // Recompute after centering
+      const box2 = new THREE.Box3().setFromObject(currentModel);
+      const center2 = box2.getCenter(new THREE.Vector3());
+      const size2 = box2.getSize(new THREE.Vector3());
+
+      // Sit on grid
+      currentModel.position.y -= box2.min.y;
+
+      // Shadows
+      currentModel.traverse(c => {
+        if (c.isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+          if (wireframeMode && c.material) {
+            const arr = Array.isArray(c.material) ? c.material : [c.material];
+            arr.forEach(m => { m.wireframe = true; });
+          }
+        }
+      });
+
+      scene.add(currentModel);
+
+      // Camera fit
+      const dist = size2.length() * 1.4;
+      camera.position.set(dist * 0.7, dist * 0.5, dist * 0.7);
+      controls.target.set(center2.x, size2.y * 0.5, center2.z);
+      controls.update();
+
+      // Shadow plane at base
+      shadowPlane.position.y = 0;
+
+      // Grid at base
+      gridHelper.position.y = 0;
+
+      // Stats
+      let verts = 0, tris = 0, meshes = 0;
+      const mats = new Set();
+      currentModel.traverse(c => {
+        if (c.isMesh) {
+          meshes++;
+          if (c.geometry) {
+            const pos = c.geometry.attributes.position;
+            if (pos) verts += pos.count;
+            if (c.geometry.index) tris += c.geometry.index.count / 3;
+            else if (pos) tris += pos.count / 3;
+          }
+          if (c.material) {
+            const arr = Array.isArray(c.material) ? c.material : [c.material];
+            arr.forEach(m => mats.add(m));
+          }
+        }
+      });
+      document.getElementById('st-verts').textContent = verts.toLocaleString();
+      document.getElementById('st-tris').textContent = Math.round(tris).toLocaleString();
+      document.getElementById('st-meshes').textContent = meshes;
+      document.getElementById('st-mats').textContent = mats.size;
+
+      const fn = document.getElementById('filename');
+      fn.textContent = name;
+      fn.classList.add('loaded');
+
+      document.getElementById('loader').classList.remove('active');
+      document.getElementById('drop-overlay').classList.add('hidden');
+    }, (err) => {
+      console.error(err);
+      document.getElementById('loader').classList.remove('active');
+      alert('Failed to load model: ' + err.message);
+    });
+  }
+
+  // ── Fit camera ────────────────────────────────────────────────────────────
+  function fitCamera() {
+    if (!currentModel) return;
+    const box = new THREE.Box3().setFromObject(currentModel);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const dist = size.length() * 1.4;
+    camera.position.set(dist * 0.7, dist * 0.5, dist * 0.7);
+    controls.target.copy(center);
+    controls.update();
+  }
+
+  function resetCamera() {
+    camera.position.set(2, 1.5, 3);
+    controls.target.set(0, 0, 0);
+    controls.update();
+  }
+
+  // ── File handling ─────────────────────────────────────────────────────────
+  function readFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => loadGLB(e.target.result, file.name);
+    reader.readAsArrayBuffer(file);
+  }
+
+  document.getElementById('btn-open').onclick = () => document.getElementById('file-input').click();
+  document.getElementById('file-input').onchange = e => readFile(e.target.files[0]);
+
+  // Drag & drop
+  const body = document.body;
+  const dropBox = document.getElementById('drop-box');
+  body.addEventListener('dragover', e => { e.preventDefault(); dropBox.classList.add('dragging'); });
+  body.addEventListener('dragleave', () => dropBox.classList.remove('dragging'));
+  body.addEventListener('drop', e => {
+    e.preventDefault();
+    dropBox.classList.remove('dragging');
+    const file = e.dataTransfer.files[0];
+    if (file && (file.name.endsWith('.glb') || file.name.endsWith('.gltf'))) readFile(file);
+    else alert('Please drop a .glb or .gltf file');
+  });
+
+  // ── Controls ──────────────────────────────────────────────────────────────
+  document.getElementById('btn-reset').onclick = resetCamera;
+
+  document.getElementById('sl-ambient').oninput = function() {
+    ambientLight.intensity = +this.value;
+    document.getElementById('val-ambient').textContent = (+this.value).toFixed(2);
+  };
+  document.getElementById('sl-sun').oninput = function() {
+    sunLight.intensity = +this.value;
+    document.getElementById('val-sun').textContent = (+this.value).toFixed(2);
+  };
+  document.getElementById('sl-fill').oninput = function() {
+    fillLight.intensity = +this.value;
+    document.getElementById('val-fill').textContent = (+this.value).toFixed(2);
+  };
+  document.getElementById('sl-fov').oninput = function() {
+    camera.fov = +this.value;
+    camera.updateProjectionMatrix();
+    document.getElementById('val-fov').textContent = this.value;
+  };
+  document.getElementById('sl-exposure').oninput = function() {
+    renderer.toneMappingExposure = +this.value;
+    document.getElementById('val-exposure').textContent = (+this.value).toFixed(2);
+  };
+
+  document.getElementById('col-bg').oninput = function() {
+    renderer.setClearColor(this.value, 1);
+    document.documentElement.style.setProperty('--bg', this.value);
+  };
+  document.getElementById('col-sun').oninput = function() {
+    sunLight.color.set(this.value);
+  };
+  document.getElementById('col-fill').oninput = function() {
+    fillLight.color.set(this.value);
+  };
+  document.getElementById('col-grid').oninput = function() {
+    scene.remove(gridHelper);
+    const color = new THREE.Color(this.value);
+    gridHelper.material.color = color;
+    scene.add(gridHelper);
+    // Rebuild grid with new color
+    const newGrid = new THREE.GridHelper(20, 40, color, color);
+    newGrid.position.y = gridHelper.position.y;
+    scene.remove(gridHelper);
+    scene.add(newGrid);
+    Object.assign(gridHelper, newGrid); // crude but functional
+  };
+
+  document.getElementById('tog-wire').onchange = function() {
+    wireframeMode = this.checked;
+    if (!currentModel) return;
+    currentModel.traverse(c => {
+      if (c.isMesh && c.material) {
+        const arr = Array.isArray(c.material) ? c.material : [c.material];
+        arr.forEach(m => { m.wireframe = wireframeMode; });
+      }
+    });
+  };
+  document.getElementById('tog-grid').onchange = function() {
+    gridHelper.visible = this.checked;
+  };
+  document.getElementById('tog-shadows').onchange = function() {
+    renderer.shadowMap.enabled = this.checked;
+    if (currentModel) currentModel.traverse(c => { if (c.isMesh) { c.castShadow = this.checked; c.receiveShadow = this.checked; } });
+  };
+  document.getElementById('tog-autorot').onchange = function() {
+    autoRotate = this.checked;
+  };
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', e => {
+    if (e.key === 'f' || e.key === 'F') fitCamera();
+    if (e.key === 'r' || e.key === 'R') resetCamera();
+  });
+
+  // ── Resize ────────────────────────────────────────────────────────────────
+  window.addEventListener('resize', () => {
+    const w = container.clientWidth, h = container.clientHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+  });
+
+  // ── Render loop ───────────────────────────────────────────────────────────
+  function animate() {
+    requestAnimationFrame(animate);
+    controls.update();
+    if (autoRotate && currentModel) currentModel.rotation.y += 0.005;
+    renderer.render(scene, camera);
+  }
+  animate();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,120 @@
+
+<style>
+  .tz-wrap { padding: 1.5rem 0; max-width: 560px; }
+  .row { display: flex; gap: 12px; margin-bottom: 16px; align-items: center; flex-wrap: wrap; }
+  label { font-size: 13px; color: var(--color-text-secondary); min-width: 80px; }
+  select, input[type="time"] { flex: 1; min-width: 120px; }
+  .result-card { background: var(--color-background-secondary); border-radius: var(--border-radius-lg); padding: 1rem 1.25rem; margin-top: 1.5rem; }
+  .result-label { font-size: 12px; color: var(--color-text-tertiary); margin-bottom: 4px; }
+  .result-val { font-size: 18px; font-weight: 500; font-family: var(--font-mono); color: var(--color-text-primary); word-break: break-all; }
+  .result-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .sub-card { background: var(--color-background-primary); border: 0.5px solid var(--color-border-tertiary); border-radius: var(--border-radius-md); padding: 10px 14px; }
+</style>
+<h2 class="sr-only">Timezone converter — enter a local time and timezone to get UTC and ISO 8601 equivalents</h2>
+<div class="tz-wrap">
+  <div class="row">
+    <label>Date</label>
+    <input type="date" id="datePick" style="flex:1;" />
+  </div>
+  <div class="row">
+    <label>Time</label>
+    <input type="time" id="timePick" step="1" style="flex:1;" />
+  </div>
+  <div class="row">
+    <label>Timezone</label>
+    <select id="tzSelect" style="flex:1;"></select>
+  </div>
+  <div class="result-card" id="resultCard">
+    <div class="result-label">ISO 8601 / UTC</div>
+    <div class="result-val" id="isoOut">—</div>
+    <div class="result-grid">
+      <div class="sub-card">
+        <div class="result-label">UTC time</div>
+        <div class="result-val" id="utcOut" style="font-size:14px;">—</div>
+      </div>
+      <div class="sub-card">
+        <div class="result-label">Unix timestamp</div>
+        <div class="result-val" id="unixOut" style="font-size:14px;">—</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const tzones = [
+  "Africa/Abidjan","Africa/Cairo","Africa/Johannesburg","Africa/Lagos","Africa/Nairobi",
+  "America/Anchorage","America/Argentina/Buenos_Aires","America/Bogota","America/Chicago",
+  "America/Denver","America/Los_Angeles","America/Mexico_City","America/New_York",
+  "America/Phoenix","America/Sao_Paulo","America/Toronto","America/Vancouver",
+  "Asia/Baghdad","Asia/Bangkok","Asia/Colombo","Asia/Dhaka","Asia/Dubai","Asia/Ho_Chi_Minh",
+  "Asia/Hong_Kong","Asia/Jakarta","Asia/Karachi","Asia/Kathmandu","Asia/Kolkata",
+  "Asia/Kuala_Lumpur","Asia/Manila","Asia/Riyadh","Asia/Seoul","Asia/Shanghai",
+  "Asia/Singapore","Asia/Taipei","Asia/Tehran","Asia/Tokyo","Asia/Yangon",
+  "Atlantic/Azores","Atlantic/Cape_Verde","Australia/Adelaide","Australia/Brisbane",
+  "Australia/Melbourne","Australia/Perth","Australia/Sydney",
+  "Europe/Amsterdam","Europe/Athens","Europe/Berlin","Europe/Brussels","Europe/Bucharest",
+  "Europe/Budapest","Europe/Copenhagen","Europe/Dublin","Europe/Helsinki","Europe/Istanbul",
+  "Europe/Kiev","Europe/Lisbon","Europe/London","Europe/Madrid","Europe/Moscow",
+  "Europe/Oslo","Europe/Paris","Europe/Prague","Europe/Rome","Europe/Stockholm",
+  "Europe/Vienna","Europe/Warsaw","Europe/Zurich",
+  "Pacific/Auckland","Pacific/Fiji","Pacific/Guam","Pacific/Honolulu",
+  "Pacific/Noumea","Pacific/Port_Moresby","UTC"
+];
+
+const sel = document.getElementById('tzSelect');
+const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+tzones.forEach(tz => {
+  const opt = document.createElement('option');
+  opt.value = tz;
+  opt.textContent = tz.replace(/_/g,' ');
+  if (tz === userTz) opt.selected = true;
+  sel.appendChild(opt);
+});
+
+const datePick = document.getElementById('datePick');
+const timePick = document.getElementById('timePick');
+
+const now = new Date();
+datePick.value = now.toLocaleDateString('en-CA');
+timePick.value = now.toTimeString().slice(0,8);
+
+function convert() {
+  const dateStr = datePick.value;
+  const timeStr = timePick.value || '00:00:00';
+  const tz = sel.value;
+  if (!dateStr) return;
+  try {
+    const localStr = dateStr + 'T' + (timeStr.length === 5 ? timeStr + ':00' : timeStr);
+    const parts = localStr.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/);
+    if (!parts) return;
+    const [,yr,mo,dy,hr,mn,sc] = parts.map(Number);
+    const tzDate = new Date(Date.UTC(yr, mo-1, dy, hr, mn, sc));
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz, year:'numeric', month:'2-digit', day:'2-digit',
+      hour:'2-digit', minute:'2-digit', second:'2-digit', hour12: false
+    });
+    const tzNow = new Date(yr+'-'+String(mo).padStart(2,'0')+'-'+String(dy).padStart(2,'0')+'T'+String(hr).padStart(2,'0')+':'+String(mn).padStart(2,'0')+':'+String(sc).padStart(2,'0'));
+    const offsetMs = (() => {
+      const utcStr = new Date(Date.UTC(yr,mo-1,dy,hr,mn,sc));
+      const inTz = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz, year:'numeric', month:'2-digit', day:'2-digit',
+        hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
+      }).formatToParts(utcStr).reduce((a,p) => { a[p.type]=p.value; return a; }, {});
+      const tzLocal = Date.UTC(+inTz.year, +inTz.month-1, +inTz.day, +inTz.hour, +inTz.minute, +inTz.second);
+      return utcStr - tzLocal;
+    })();
+    const utcMs = new Date(Date.UTC(yr,mo-1,dy,hr,mn,sc)).getTime() + offsetMs;
+    const utcDate = new Date(utcMs);
+    const iso = utcDate.toISOString().replace('.000','');
+    document.getElementById('isoOut').textContent = iso;
+    document.getElementById('utcOut').textContent = utcDate.toUTCString().replace(' GMT','Z');
+    document.getElementById('unixOut').textContent = Math.round(utcMs / 1000);
+  } catch(e) {
+    document.getElementById('isoOut').textContent = 'Invalid input';
+  }
+}
+
+datePick.addEventListener('input', convert);
+timePick.addEventListener('input', convert);
+sel.addEventListener('change', convert);
+convert();
+</script>

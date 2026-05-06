@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VR Model Viewer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #0a0a0f;
+    --surface: #12121a;
+    --border: #1e1e2e;
+    --accent: #7c6af7;
+    --accent2: #f76a8c;
+    --text: #e8e8f0;
+    --muted: #6b6b8a;
+    --success: #4af7a0;
+    --warn: #f7c74a;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Courier New', monospace;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  #canvas-container {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  /* ── HUD overlay ── */
+  #hud {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 16px;
+  }
+
+  #status-bar {
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(10,10,15,0.82);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 14px;
+    backdrop-filter: blur(12px);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    width: fit-content;
+  }
+
+  #status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex-shrink: 0;
+    transition: background 0.3s;
+  }
+  #status-dot.ok { background: var(--success); box-shadow: 0 0 6px var(--success); }
+  #status-dot.warn { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
+  #status-dot.active { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+
+  #mode-badge {
+    margin-left: auto;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    color: var(--accent);
+    text-transform: uppercase;
+    background: rgba(124,106,247,0.12);
+    border: 1px solid rgba(124,106,247,0.3);
+    padding: 2px 8px;
+    border-radius: 4px;
+  }
+
+  /* ── Control panel ── */
+  #panel {
+    background: rgba(10,10,15,0.9);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0;
+    backdrop-filter: blur(16px);
+    overflow: hidden;
+    pointer-events: all;
+    width: 100%;
+    max-width: 420px;
+    align-self: center;
+  }
+
+  #panel-header {
+    background: rgba(124,106,247,0.08);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .panel-icon { color: var(--accent); font-size: 14px; }
+
+  #panel-body {
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .btn {
+    flex: 1;
+    padding: 9px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+    transition: all 0.15s;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(124,106,247,0.08); }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: #9580ff; }
+  .btn.danger { border-color: var(--accent2); color: var(--accent2); }
+  .btn.danger:hover { background: rgba(247,106,140,0.1); }
+  .btn:disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
+
+  .label {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 2px;
+  }
+
+  input[type=range] {
+    flex: 1;
+    accent-color: var(--accent);
+    cursor: pointer;
+    height: 4px;
+  }
+
+  .val-display {
+    font-size: 11px;
+    color: var(--accent);
+    min-width: 36px;
+    text-align: right;
+  }
+
+  .file-drop {
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.2s;
+    position: relative;
+  }
+  .file-drop:hover, .file-drop.drag { border-color: var(--accent); color: var(--accent); background: rgba(124,106,247,0.05); }
+  .file-drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+  #ground-ring {
+    position: absolute;
+    pointer-events: none;
+    width: 80px; height: 80px;
+    border: 2px solid var(--success);
+    border-radius: 50%;
+    left: 50%; top: 50%;
+    transform: translate(-50%,-50%) scaleX(3);
+    opacity: 0;
+    transition: opacity 0.3s;
+    box-shadow: 0 0 20px var(--success);
+  }
+  #ground-ring.visible { opacity: 0.7; }
+
+  #crosshair {
+    position: absolute;
+    pointer-events: none;
+    left: 50%; top: 50%;
+    transform: translate(-50%,-50%);
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  #crosshair.visible { opacity: 0.8; }
+  #crosshair::before, #crosshair::after {
+    content: '';
+    position: absolute;
+    background: var(--warn);
+  }
+  #crosshair::before { width: 20px; height: 1px; top: 50%; left: 50%; transform: translate(-50%,-50%); }
+  #crosshair::after { width: 1px; height: 20px; top: 50%; left: 50%; transform: translate(-50%,-50%); }
+
+  #info-toast {
+    position: absolute;
+    bottom: 200px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(10,10,15,0.92);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 11px;
+    color: var(--muted);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.3s;
+    white-space: nowrap;
+    backdrop-filter: blur(10px);
+  }
+  #info-toast.show { opacity: 1; }
+
+  /* VR button override */
+  .xr-button {
+    position: absolute !important;
+    bottom: 16px !important;
+    right: 16px !important;
+  }
+</style>
+</head>
+<body>
+
+<div id="canvas-container">
+  <canvas id="c"></canvas>
+
+  <div id="ground-ring"></div>
+  <div id="crosshair"></div>
+  <div id="info-toast"></div>
+
+  <div id="hud">
+    <div id="status-bar">
+      <div id="status-dot"></div>
+      <span id="status-text">Initializing…</span>
+      <span id="mode-badge">DESKTOP</span>
+    </div>
+
+    <div id="panel">
+      <div id="panel-header">
+        <span class="panel-icon">◈</span>
+        VR Model Viewer
+      </div>
+      <div id="panel-body">
+
+        <!-- File load -->
+        <div>
+          <div class="label">Load Model</div>
+          <div class="file-drop" id="drop-zone">
+            <input type="file" id="file-input" accept=".glb,.gltf,.obj,.fbx">
+            Drop GLB / GLTF here · or click
+          </div>
+        </div>
+
+        <!-- Ground plane controls -->
+        <div>
+          <div class="label">Ground Plane</div>
+          <div class="row">
+            <button class="btn" id="btn-calibrate">⊕ Calibrate Floor</button>
+            <button class="btn" id="btn-fix" disabled>⚓ Fix Model</button>
+            <button class="btn danger" id="btn-reset">↺</button>
+          </div>
+        </div>
+
+        <!-- Transform -->
+        <div>
+          <div class="label">Scale</div>
+          <div class="row">
+            <input type="range" id="scale-slider" min="-3" max="3" step="0.01" value="0">
+            <span class="val-display" id="scale-val">1.00×</span>
+          </div>
+        </div>
+
+        <div>
+          <div class="label">Height Offset</div>
+          <div class="row">
+            <input type="range" id="height-slider" min="-200" max="200" step="1" value="0">
+            <span class="val-display" id="height-val">0 cm</span>
+          </div>
+        </div>
+
+        <div>
+          <div class="label">Rotate Y</div>
+          <div class="row">
+            <input type="range" id="rotate-slider" min="0" max="360" step="1" value="0">
+            <span class="val-display" id="rotate-val">0°</span>
+          </div>
+        </div>
+
+        <!-- XR entry -->
+        <div class="row">
+          <button class="btn primary" id="btn-vr">⬡ Enter VR</button>
+          <button class="btn" id="btn-ar">◎ Enter AR</button>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Three.js r158 from CDN -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// ── State ─────────────────────────────────────────────────────────────────────
+const state = {
+  model: null,
+  groundY: null,
+  fixed: false,
+  calibrating: false,
+  xrMode: null,        // 'vr' | 'ar' | null
+  hitTestSource: null,
+  hitTestSourceRequested: false,
+  reticle: null,
+};
+
+// ── DOM refs ──────────────────────────────────────────────────────────────────
+const canvas         = document.getElementById('c');
+const statusDot      = document.getElementById('status-dot');
+const statusText     = document.getElementById('status-text');
+const modeBadge      = document.getElementById('mode-badge');
+const groundRing     = document.getElementById('ground-ring');
+const crosshair      = document.getElementById('crosshair');
+const infoToast      = document.getElementById('info-toast');
+const dropZone       = document.getElementById('drop-zone');
+const fileInput      = document.getElementById('file-input');
+const btnCalibrate   = document.getElementById('btn-calibrate');
+const btnFix         = document.getElementById('btn-fix');
+const btnReset       = document.getElementById('btn-reset');
+const scaleSlider    = document.getElementById('scale-slider');
+const scaleVal       = document.getElementById('scale-val');
+const heightSlider   = document.getElementById('height-slider');
+const heightVal      = document.getElementById('height-val');
+const rotateSlider   = document.getElementById('rotate-slider');
+const rotateVal      = document.getElementById('rotate-val');
+const btnVR          = document.getElementById('btn-vr');
+const btnAR          = document.getElementById('btn-ar');
+
+// ── Toast ─────────────────────────────────────────────────────────────────────
+let toastTimer;
+function toast(msg, dur = 3000) {
+  infoToast.textContent = msg;
+  infoToast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => infoToast.classList.remove('show'), dur);
+}
+
+function setStatus(msg, dotClass = '') {
+  statusText.textContent = msg;
+  statusDot.className = dotClass;
+}
+
+// ── Three.js setup ────────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.xr.enabled = true;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0a0f);
+scene.fog = new THREE.FogExp2(0x0a0a0f, 0.008);
+
+const camera = new THREE.PerspectiveCamera(70, 1, 0.01, 200);
+camera.position.set(0, 1.6, 3);
+
+// ── Resize ────────────────────────────────────────────────────────────────────
+function resize() {
+  const container = canvas.parentElement;
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ── Lights ────────────────────────────────────────────────────────────────────
+const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+scene.add(ambient);
+
+const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+sun.position.set(4, 8, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 0.1;
+sun.shadow.camera.far = 50;
+sun.shadow.camera.left = sun.shadow.camera.bottom = -10;
+sun.shadow.camera.right = sun.shadow.camera.top = 10;
+scene.add(sun);
+
+const fill = new THREE.DirectionalLight(0x8080ff, 0.5);
+fill.position.set(-4, 2, -4);
+scene.add(fill);
+
+// ── Grid floor ────────────────────────────────────────────────────────────────
+const grid = new THREE.GridHelper(40, 80, 0x1e1e2e, 0x12121a);
+grid.material.opacity = 0.5;
+grid.material.transparent = true;
+scene.add(grid);
+
+const shadowFloor = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.ShadowMaterial({ opacity: 0.3 })
+);
+shadowFloor.rotation.x = -Math.PI / 2;
+shadowFloor.receiveShadow = true;
+scene.add(shadowFloor);
+
+// ── Orbit controls (desktop) ──────────────────────────────────────────────────
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.07;
+controls.target.set(0, 0.8, 0);
+controls.update();
+
+// ── Model group ───────────────────────────────────────────────────────────────
+const modelGroup = new THREE.Group();
+scene.add(modelGroup);
+
+// ── GLTF / OBJ loaders ───────────────────────────────────────────────────────
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+
+const gltfLoader = new GLTFLoader();
+gltfLoader.setDRACOLoader(dracoLoader);
+
+const objLoader = new OBJLoader();
+
+function loadModel(file) {
+  const url = URL.createObjectURL(file);
+  const ext = file.name.split('.').pop().toLowerCase();
+  setStatus('Loading…', 'active');
+  toast(`Loading ${file.name}…`);
+
+  // Clear previous model
+  while (modelGroup.children.length) modelGroup.remove(modelGroup.children[0]);
+  state.model = null;
+  state.fixed = false;
+  state.groundY = null;
+  btnFix.disabled = true;
+
+  const onLoad = (obj) => {
+    const model = obj.scene ?? obj;
+    // Normalize — center + fit into ~1.5m bounding sphere
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const targetSize = 1.5;
+    const normScale = targetSize / maxDim;
+    model.scale.setScalar(normScale);
+
+    const box2 = new THREE.Box3().setFromObject(model);
+    const center = box2.getCenter(new THREE.Vector3());
+    const minY = box2.min.y;
+    model.position.sub(center);
+    model.position.y += -minY + 0; // sit on y=0
+
+    model.traverse(child => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+        if (!child.material.metalness) child.material.metalness = 0.1;
+        if (!child.material.roughness) child.material.roughness = 0.8;
+      }
+    });
+
+    modelGroup.add(model);
+    state.model = model;
+
+    // Reset sliders
+    scaleSlider.value = 0;
+    heightSlider.value = 0;
+    rotateSlider.value = 0;
+    scaleVal.textContent = '1.00×';
+    heightVal.textContent = '0 cm';
+    rotateVal.textContent = '0°';
+    updateModelTransform();
+
+    setStatus(`Loaded: ${file.name}`, 'ok');
+    toast('Model loaded. Use Calibrate Floor to set ground plane.');
+    URL.revokeObjectURL(url);
+
+    controls.target.copy(center.clone().setY(0));
+    controls.update();
+  };
+
+  const onErr = (e) => {
+    setStatus('Load failed', 'warn');
+    toast(`Error: ${e.message ?? e}`);
+    URL.revokeObjectURL(url);
+  };
+
+  if (ext === 'glb' || ext === 'gltf') {
+    gltfLoader.load(url, onLoad, undefined, onErr);
+  } else if (ext === 'obj') {
+    objLoader.load(url, (obj) => onLoad({ scene: obj }), undefined, onErr);
+  } else {
+    toast('Unsupported format. Use GLB, GLTF, or OBJ.');
+    setStatus('Unsupported format', 'warn');
+    URL.revokeObjectURL(url);
+  }
+}
+
+// ── Transform ─────────────────────────────────────────────────────────────────
+function updateModelTransform() {
+  if (!state.model) return;
+  const scale = Math.pow(10, parseFloat(scaleSlider.value) * 0.5);
+  modelGroup.scale.setScalar(scale);
+  scaleVal.textContent = scale.toFixed(2) + '×';
+
+  const hOffset = parseFloat(heightSlider.value) / 100;
+  const groundY = state.groundY ?? 0;
+  modelGroup.position.y = groundY + hOffset;
+  heightVal.textContent = heightSlider.value + ' cm';
+
+  const deg = parseInt(rotateSlider.value);
+  modelGroup.rotation.y = THREE.MathUtils.degToRad(deg);
+  rotateVal.textContent = deg + '°';
+}
+
+scaleSlider.addEventListener('input', updateModelTransform);
+heightSlider.addEventListener('input', updateModelTransform);
+rotateSlider.addEventListener('input', updateModelTransform);
+
+// ── Ground plane calibration (desktop/VR) ────────────────────────────────────
+// In desktop mode: click to raycast against grid → set groundY
+// In VR: controller trigger ray → set groundY
+// In AR: XRHitTest → auto-detect
+
+const raycaster = new THREE.Raycaster();
+const calibPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(50, 50),
+  new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
+);
+calibPlane.rotation.x = -Math.PI / 2;
+calibPlane.position.y = 0;
+scene.add(calibPlane);
+
+let calibMode = false;
+
+btnCalibrate.addEventListener('click', () => {
+  if (!state.xrMode) {
+    // Desktop: enter mouse-click calibration mode
+    calibMode = true;
+    btnCalibrate.textContent = '✕ Cancel';
+    crosshair.classList.add('visible');
+    setStatus('Click on the floor to set ground plane', 'warn');
+    toast('Click anywhere on the grid to mark the floor level.');
+  } else if (state.xrMode === 'vr') {
+    // VR: wait for controller trigger to place ground
+    calibMode = true;
+    setStatus('Pull trigger aimed at the floor', 'warn');
+    toast('Point controller at the floor and pull trigger.');
+  }
+  // AR mode is handled via hit test automatically
+});
+
+canvas.addEventListener('click', (e) => {
+  if (!calibMode || state.xrMode) return;
+  const rect = canvas.getBoundingClientRect();
+  const ndc = new THREE.Vector2(
+    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+    -((e.clientY - rect.top) / rect.height) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObject(calibPlane);
+  if (hits.length) {
+    state.groundY = hits[0].point.y;
+    finishCalibration(state.groundY);
+  }
+});
+
+function finishCalibration(y) {
+  state.groundY = y;
+  calibMode = false;
+  state.fixed = false;
+  crosshair.classList.remove('visible');
+  btnCalibrate.textContent = '⊕ Calibrate Floor';
+  btnFix.disabled = !state.model;
+  grid.position.y = y;
+  shadowFloor.position.y = y;
+  calibPlane.position.y = y;
+  updateModelTransform();
+  groundRing.classList.add('visible');
+  setTimeout(() => groundRing.classList.remove('visible'), 2000);
+  setStatus(`Ground set at ${(y * 100).toFixed(1)} cm`, 'ok');
+  toast(`Floor calibrated at ${(y * 100).toFixed(1)} cm. Press "Fix Model" to anchor it.`);
+}
+
+btnFix.addEventListener('click', () => {
+  if (!state.model || state.groundY === null) return;
+  state.fixed = true;
+  btnFix.textContent = '⚓ Fixed';
+  btnFix.disabled = true;
+  setStatus('Model anchored to ground', 'ok');
+  toast('Model is now anchored. Walk around it in VR!');
+});
+
+btnReset.addEventListener('click', () => {
+  state.groundY = null;
+  state.fixed = false;
+  calibMode = false;
+  btnFix.disabled = true;
+  btnFix.textContent = '⚓ Fix Model';
+  btnCalibrate.textContent = '⊕ Calibrate Floor';
+  crosshair.classList.remove('visible');
+  grid.position.y = 0;
+  shadowFloor.position.y = 0;
+  calibPlane.position.y = 0;
+  updateModelTransform();
+  setStatus('Reset', 'ok');
+  toast('Ground plane reset.');
+});
+
+// ── AR Reticle (hit-test indicator) ──────────────────────────────────────────
+const reticleGeo = new THREE.RingGeometry(0.12, 0.15, 32).rotateX(-Math.PI / 2);
+const reticleMat = new THREE.MeshBasicMaterial({ color: 0x4af7a0 });
+state.reticle = new THREE.Mesh(reticleGeo, reticleMat);
+state.reticle.matrixAutoUpdate = false;
+state.reticle.visible = false;
+scene.add(state.reticle);
+
+// ── VR Controllers ────────────────────────────────────────────────────────────
+const controllerModelFactory = new XRControllerModelFactory();
+
+function makeController(index) {
+  const ctrl = renderer.xr.getController(index);
+  ctrl.addEventListener('selectstart', () => {
+    if (!state.xrMode) return;
+    if (state.xrMode === 'ar' && state.reticle.visible) {
+      // AR: place model at reticle
+      state.groundY = state.reticle.position.y;
+      modelGroup.position.copy(state.reticle.position);
+      state.fixed = true;
+      state.reticle.visible = false;
+      btnFix.disabled = true;
+      btnFix.textContent = '⚓ Fixed';
+      setStatus('Model placed in AR', 'ok');
+    } else if (state.xrMode === 'vr' && calibMode) {
+      // VR: raycast from controller toward ground
+      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(ctrl.quaternion);
+      const ray = new THREE.Raycaster(ctrl.position, dir);
+      const hits = ray.intersectObject(calibPlane);
+      if (hits.length) finishCalibration(hits[0].point.y);
+    }
+  });
+  scene.add(ctrl);
+
+  const grip = renderer.xr.getControllerGrip(index);
+  grip.add(controllerModelFactory.createControllerModel(grip));
+  scene.add(grip);
+
+  // Ray line
+  const lineGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, -1),
+  ]);
+  const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({
+    color: calibMode ? 0xf7c74a : 0x7c6af7,
+    linewidth: 2,
+  }));
+  line.scale.z = 5;
+  ctrl.add(line);
+
+  return ctrl;
+}
+
+const ctrl0 = makeController(0);
+const ctrl1 = makeController(1);
+
+// ── XR session management ─────────────────────────────────────────────────────
+async function checkXRSupport() {
+  if (!navigator.xr) {
+    btnVR.disabled = true;
+    btnAR.disabled = true;
+    setStatus('WebXR not supported in this browser', 'warn');
+    return;
+  }
+
+  const vrOk = await navigator.xr.isSessionSupported('immersive-vr').catch(() => false);
+  const arOk = await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
+
+  btnVR.disabled = !vrOk;
+  btnAR.disabled = !arOk;
+
+  if (!vrOk && !arOk) {
+    setStatus('No XR device detected — desktop preview mode', '');
+    toast('No VR/AR device found. Use a WebXR-compatible headset or browser extension.');
+  } else {
+    setStatus('XR device ready', 'ok');
+  }
+}
+checkXRSupport();
+
+async function enterXR(mode) {
+  if (!navigator.xr) return;
+  const sessionInit = mode === 'ar'
+    ? { requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: document.body } }
+    : { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] };
+
+  try {
+    const session = await navigator.xr.requestSession(`immersive-${mode}`, sessionInit);
+    renderer.xr.setSession(session);
+    state.xrMode = mode;
+    modeBadge.textContent = mode.toUpperCase();
+    controls.enabled = false;
+
+    if (mode === 'ar') {
+      scene.background = null;
+      grid.visible = false;
+      setStatus('AR active — point at floor and tap to place', 'active');
+    } else {
+      setStatus('VR active — use Calibrate, then pull trigger on floor', 'active');
+    }
+
+    session.addEventListener('end', () => {
+      state.xrMode = null;
+      state.hitTestSource = null;
+      state.hitTestSourceRequested = false;
+      state.reticle.visible = false;
+      scene.background = new THREE.Color(0x0a0a0f);
+      grid.visible = true;
+      controls.enabled = true;
+      modeBadge.textContent = 'DESKTOP';
+      setStatus('XR session ended', 'ok');
+    });
+  } catch (e) {
+    toast(`XR error: ${e.message}`);
+    setStatus('XR failed', 'warn');
+  }
+}
+
+btnVR.addEventListener('click', () => enterXR('vr'));
+btnAR.addEventListener('click', () => enterXR('ar'));
+
+// ── File handling ─────────────────────────────────────────────────────────────
+fileInput.addEventListener('change', e => {
+  if (e.target.files[0]) loadModel(e.target.files[0]);
+});
+
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('drag');
+  const file = e.dataTransfer.files[0];
+  if (file) loadModel(file);
+});
+
+// ── Render loop ───────────────────────────────────────────────────────────────
+const clock = new THREE.Clock();
+
+renderer.setAnimationLoop((timestamp, frame) => {
+  const dt = clock.getDelta();
+
+  // AR hit-test for ground plane detection
+  if (state.xrMode === 'ar' && frame) {
+    const session = renderer.xr.getSession();
+    const refSpace = renderer.xr.getReferenceSpace();
+
+    if (!state.hitTestSourceRequested) {
+      session.requestReferenceSpace('viewer').then(viewerSpace => {
+        session.requestHitTestSource({ space: viewerSpace }).then(src => {
+          state.hitTestSource = src;
+        });
+      });
+      state.hitTestSourceRequested = true;
+    }
+
+    if (state.hitTestSource && !state.fixed) {
+      const hitResults = frame.getHitTestResults(state.hitTestSource);
+      if (hitResults.length) {
+        const hit = hitResults[0];
+        const pose = hit.getPose(refSpace);
+        state.reticle.visible = true;
+        state.reticle.matrix.fromArray(pose.transform.matrix);
+        state.reticle.position.setFromMatrixPosition(state.reticle.matrix);
+      } else {
+        state.reticle.visible = false;
+      }
+    }
+  }
+
+  // Idle model rotation (only if not fixed)
+  if (state.model && !state.fixed) {
+    modelGroup.rotation.y += dt * 0.2;
+  }
+
+  if (!state.xrMode) controls.update();
+  renderer.render(scene, camera);
+});
+
+// ── Initial status ────────────────────────────────────────────────────────────
+setStatus('Ready — load a GLB model to begin', 'ok');
+toast('Drop a GLB/GLTF/OBJ file to start.');
+</script>
+</body>
+</html>
